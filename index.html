@@ -15,15 +15,20 @@ const date=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}), i
 const isDate=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&!isNaN(+dt(s))&&iso(dt(s))===s&&s>='1900-01-01'&&s<='2200-01-01';
 const weekdays=['月','火','水','木','金','土','日'], range=w=>`${w.slice(5).replace('-','/')}〜${add(w,6).slice(5).replace('-','/')}`, f=(n,d=2)=>Number(n).toFixed(d), sum=a=>a.reduce((x,y)=>x+y,0);
 const str=(v,n)=>typeof v==='string'&&v.length<=n, obj=o=>o&&typeof o==='object'&&!Array.isArray(o), opt=(v,l,h)=>`<option value="${v}" ${v===h?'selected':''}>${l}</option>`;
+const activity={walkSlow:['ゆっくり歩く',2.8],walkMed:['普通の速さで歩く',3.8],walkFast:['速歩',4.8],jog:['ジョギング',7.5],runFast:['ランニング（約9.7〜10.1 km/h）',9.3],weights:['筋トレ（複数種目）',3.5],weightsHard:['筋トレ（高強度）',6],body:['自重トレーニング',3],yoga:['ヨガ',2.3],aerobic:['エアロビクス',7.3]};
+const modes={walk:['walkSlow','walkMed','walkFast'],run:['jog','runFast'],strength:['weights','weightsHard','body'],other:['yoga','aerobic']};
+const levels={light:['座る時間が長い・運動少なめ',1.45],normal:['日常的に歩く・運動もする',1.65],active:['立ち仕事や運動が多い',1.85]};
+const owns=(o,k)=>Object.hasOwn(o,k), round=Math.round, daysBetween=(a,b)=>round((dt(b)-dt(a))/864e5);
 function validate(o){
  if(!obj(o)||o.version!==1||!obj(o.profile)||!obj(o.weights)||!Array.isArray(o.logs)||!obj(o.plans))return false;
  const p=o.profile, optNum=(x,a,b)=>x==null||valid(x,a,b);
+ if(!optNum(p.age,19,78)||!(p.sex==null||['f','m'].includes(p.sex))||!(p.level==null||owns(levels,p.level))||!(p.since==null||isDate(p.since))||!(o.walks==null||obj(o.walks)&&Object.keys(o.walks).length<=25000&&Object.entries(o.walks).every(([d,w])=>isDate(d)&&obj(w)&&Number.isInteger(w.steps)&&valid(w.steps,0,100000)&&optNum(w.min,1,1440)&&(!w.steps?w.min==null:true)&&modes.walk.includes(w.mode))))return false;
  if(!['review','log','plan','settings'].includes(p.start)||!optNum(p.height,80,250)||!optNum(p.current,20,400)||!optNum(p.goal,20,400)||!optNum(p.pace,0.05,1)||!optNum(p.floor,1000,5000)||!optNum(p.weeks,1,520)||!(p.eligible==null||typeof p.eligible==='boolean'))return false;
  if(Object.keys(o.weights).length>25000||o.logs.length>25000||Object.keys(o.plans).length>3000)return false;
  if(!Object.entries(o.weights).every(([d,w])=>isDate(d)&&valid(w,20,400)))return false;
  const ids=new Set();
- if(!o.logs.every(l=>{if(!obj(l)||!str(l.id,80)||!l.id||ids.has(l.id)||!isDate(l.day)||!str(l.name,120)||!l.name)return false;ids.add(l.id);return l.type==='meal'?valid(l.kcal,0,10000)&&str(l.amount,80):l.type==='run'?valid(l.km,.01,100)&&valid(l.min,1,720)&&optNum(l.burn,0,10000):l.type==='strength'&&valid(l.min,1,720)&&str(l.detail,160)&&optNum(l.burn,0,10000)}))return false;
- return Object.entries(o.plans).every(([d,p])=>isDate(d)&&week(d)===d&&obj(p)&&optNum(p.kcal,1000,6000)&&str(p.note,500)&&Array.isArray(p.days)&&p.days.length===7&&p.days.every(x=>obj(x)&&typeof x.rest==='boolean'&&valid(x.km,0,100)&&(!x.rest||x.km===0)&&str(x.strength,120))&&(p.adjusted==null||['meal','run'].includes(p.adjusted)));
+ if(!o.logs.every(l=>{if(!obj(l)||!str(l.id,80)||!l.id||ids.has(l.id)||!isDate(l.day)||!str(l.name,120)||!l.name)return false;ids.add(l.id);return l.type==='meal'?valid(l.kcal,0,10000)&&str(l.amount,80):owns(modes,l.type)&&l.type!=='walk'&&valid(l.min,1,720)&&optNum(l.burn,0,10000)&&(l.mode==null||modes[l.type].includes(l.mode))&&(l.type==='run'?valid(l.km,.01,100):str(l.detail,160))}))return false;
+ return Object.entries(o.plans).every(([d,p])=>isDate(d)&&week(d)===d&&obj(p)&&optNum(p.kcal,1000,6000)&&str(p.note,500)&&Array.isArray(p.days)&&p.days.length===7&&p.days.every(x=>obj(x)&&typeof x.rest==='boolean'&&valid(x.km,0,100)&&(!x.rest||x.km===0)&&str(x.strength,120)&&optNum(x.walk,0,360))&&(p.adjusted==null||['meal','run'].includes(p.adjusted)));
 }
 let db=empty(), locked=false;
 try{const raw=localStorage.getItem(KEY);if(raw){const v=JSON.parse(raw);if(!validate(v))throw Error('invalid');db=v}}catch{locked=true}
@@ -33,17 +38,38 @@ function save(next,msg){if(locked){tell('保存領域を読み込めません。
 function clone(){return JSON.parse(JSON.stringify(db))}
 function field(name,label,value='',attrs=''){return `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`}
 const nf=(n,l,v,min,max,step='1',req='')=>field(n,l,v,`type="number" min="${min}" max="${max}" step="${step}" inputmode="decimal" ${req}`);
-function render(){document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-current',String(b.dataset.tab===tab)));$('#view').innerHTML={review,log,plan,settings}[tab]();if(locked)tell('ブラウザ内の記録を読み込めません。既存データ保護のため書き込みを停止しています。',true)}
+function render(){document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-current',String(b.dataset.tab===tab)));$('#view').innerHTML={review:reviewPlus,log:logPlus,plan:planPlus,settings:settingsPlus}[tab]();if(locked)tell('ブラウザ内の記録を読み込めません。既存データ保護のため書き込みを停止しています。',true)}
 const allLogs=(type,w)=>db.logs.filter(l=>l.type===type&&l.day>=w&&l.day<=add(w,6));
+function weightFor(d){const k=Object.keys(db.weights).filter(k=>k<=d).sort().at(-1);return k?db.weights[k]:db.profile.current??null}
+function calories(today=date()){
+ const p=db.profile, w=weightFor(today), due=p.since&&p.weeks?add(p.since,p.weeks*7):null, d=due?daysBetween(today,due):null;
+ const loss=w&&p.goal?w-p.goal:null, pace=loss>0&&d>0?loss*7/d:null;
+ const ready=p.eligible&&w&&p.height&&valid(p.age,19,78)&&['m','f'].includes(p.sex)&&owns(levels,p.level);
+ const offset=p.sex==='m'?5:-161, factor=ready?levels[p.level][1]:null, ree=ready?10*w+6.25*p.height-5*p.age+offset:null, tdee=ready?ree*factor:null;
+ const cut=pace!==null?loss*7700/d:null, candidate=cut!==null&&ready?Math.ceil((tdee-cut)/10)*10:null, floor=Math.max(1500,p.floor??0,ree??0);
+ let reason='';
+ if(!ready)reason='設定で体重・身長・年齢・計算区分・活動量・成人向け利用条件を入力してください。';
+ else if(!p.goal||d==null)reason='目標体重と開始日・期間を設定してください。';
+ else if(Math.min(w,p.goal)/(p.height/100)**2<18.5)reason='現在か目標の体重が低いため、減量用の摂取目安は表示しません。';
+ else if(loss<=0)reason='目標に到達しているため、減量用の摂取目安は表示しません。';
+ else if(d<7||p.weeks<4||p.since>today||pace>.75||cut>500||candidate<floor)reason='この期間では摂取量を大きく減らす計算になるか、残り期間が短いため、摂取目安は表示しません。期間や目標を見直してください。';
+ return {w,d,due,loss,pace,ree,tdee,offset,factor,cut,floor,goal:reason?null:candidate,reason};
+}
+function burnFor(m,w,min){return w!=null&&valid(m,1,20)&&min!=null?(m-1)*3.5*w*min/200:null}
+function exerciseBurn(l){if(l.burn!=null)return l.burn;const mode=l.mode??(l.type==='run'?'jog':l.type==='strength'?'weights':null);return owns(activity,mode)?burnFor(activity[mode][1],weightFor(l.day),l.min):null}
+function walking(d){const x=db.walks?.[d];if(!x)return null;const min=x.min??x.steps/100;return {...x,minUsed:min,burn:x.steps===0?0:burnFor(activity[x.mode][1],weightFor(d),min)}}
+function kcalCard(){const c=calories(),p=db.profile;return `<section class="card"><div class="meta">プロフィールから計算</div><h2>１日の摂取カロリー目安</h2>${c.goal!=null?`<p class="note"><strong style="font-size:1.5rem">${c.goal.toLocaleString('ja-JP')} kcal／日</strong>　開始目安</p>`:`<p class="hint">${c.reason}</p>`}${c.tdee!=null?`<details><summary>式と計算に使った値</summary><p class="formula">安静時消費 ＝ 10 × ${c.w} kg ＋ 6.25 × ${p.height} cm − 5 × ${p.age} 歳 ${c.offset<0?'− 161':'＋ 5'} ≈ ${round(c.ree)} kcal／日<br>維持目安 ＝ 安静時消費 × 活動係数 ${c.factor} ≈ ${round(c.tdee)} kcal／日${c.goal!=null?`<br>減らす目標 ${f(c.loss)} kg ÷ 残り ${c.d} 日 × 7,700 ≈ ${round(c.cut)} kcal／日<br>摂取目安 ＝ 維持目安 − この差分（10 kcal単位で切り上げ）`:''}</p><p class="hint">活動係数はアプリの概算。7,700 kcal/kg は開始目安を作る仮の係数で、代謝の変化を予測せず、期限内の達成を保証しません。運動消費は維持目安に加算しません。</p><p class="small"><a href="https://pubmed.ncbi.nlm.nih.gov/2305711/" target="_blank" rel="noreferrer">安静時消費の推定式</a> ／ <a href="https://www.niddk.nih.gov/health-information/professionals/diabetes-discoveries-practice/nih-body-weight-planner" target="_blank" rel="noreferrer">固定換算の限界</a></p></details>`:''}${c.due?`<p class="hint">目標日：${c.due}${c.pace!=null?' ／ 目標ペース '+f(c.pace)+' kg／週':''}</p>`:''}</section>`}
+function reviewPlus(){const r=reviewData(), ds=weekdays.map((_,i)=>add(r.base,i)), wl=ds.map(walking).filter(Boolean), ex=db.logs.filter(l=>l.type!=='meal'&&ds.includes(l.day)), ml=allLogs('meal',r.base), e=ex.map(exerciseBurn).filter(x=>x!=null), k=wl.map(x=>x.burn).filter(x=>x!=null), h=ex.filter(x=>x.type==='strength').length, avg=r.meals?round(sum(ml.map(l=>l.kcal))/r.meals):null, p=db.plans[r.base];return kcalCard()+`<section class="card"><div class="meta">実績　${range(r.base)}</div><h2>１週間の振り返り</h2><p>平均摂取：${avg==null?'未記録':avg+' kcal／日（'+r.meals+'日分）'}${p?.kcal!=null?' ／ 計画 '+p.kcal+' kcal／日':''}<br>歩行：${wl.length?sum(wl.map(x=>x.steps)).toLocaleString('ja-JP')+'歩（'+wl.length+'日分）':'未記録'} ／ 推定 ${k.length?round(sum(k))+' kcal':'—'}<br>ラン：${f(r.ran)} km${p?' ／ 計画 '+f(sum(p.days.map(x=>x.km)))+' km':''}、筋トレ：${h}回<br>別記録の運動：${e.length?round(sum(e))+' kcal（'+e.length+'件）':'推定なし'}</p><p class="hint">歩行と運動は重複の可能性があるため、別々に表示します。休養日や運動メニューは週間プランで手動調整し、本人の確認なしには書き換えません。</p><button class="alt" data-openplan="${r.current}">反映先の週間メニューを編集</button></section>`+review()}
 function reviewData(confirmed=false,today=date()){
  const current=week(today), base=add(current,-7), starts=[add(base,-14),add(base,-7),base];
  const stats=starts.map(w=>{const entries=Object.entries(db.weights).filter(([d])=>d>=w&&d<=add(w,6));return {w,n:entries.length,avg:entries.length?sum(entries.map(([,n])=>n))/entries.length:null}});
- const {profile:p}=db, pace=p.pace, last=stats[2].avg, meals=new Set(allLogs('meal',base).map(x=>x.day)).size, runs=allLogs('run',base), ran=sum(runs.map(l=>l.km));
+ const {profile:p}=db, estimate=calories(today), pace=p.since?estimate.pace:p.pace, last=stats[2].avg, meals=new Set(allLogs('meal',base).map(x=>x.day)).size, runs=allLogs('run',base), ran=sum(runs.map(l=>l.km));
  const basePlan=db.plans[base], target=db.plans[current], currentK=target?.kcal??basePlan?.kcal??null;
  const changes=stats.every(x=>x.avg!==null)?[stats[0].avg-stats[1].avg,stats[1].avg-last]:[];
  const gaps=changes.map(x=>pace==null?null:pace-x), result={current,base,stats,pace,changes,gaps,meals,runs,ran,reason:'',meal:null,run:null,mealReason:'',runReason:''};
  const bmi=p.height?Math.min(last??p.goal??0,p.goal??0)/(p.height/100)**2:0;
  if(!p.eligible||!p.height||!p.goal||!pace||bmi<18.5)result.reason='成人向けの利用条件、身長、目標体重、目標ペースがそろっていないか、目標が低すぎます。';
+ else if(p.since&&estimate.goal==null)result.reason=estimate.reason;
  else if(target?.adjusted)result.reason='この週には調整案を適用済みです。';
  else if(stats.some(x=>x.n<4))result.reason='完了した３週それぞれに、４日分以上の体重記録が必要です。';
  else if(last<=p.goal)result.reason='目標体重に達しているため、減量を強める提案はしません。';
@@ -52,7 +78,7 @@ function reviewData(confirmed=false,today=date()){
  else if(meals<4||!basePlan)result.reason='直近の完了週に４日分以上の食事記録と週間プランが必要です。';
  else if(!confirmed)result.reason='計画の実行と体調を確認すると、該当する候補を表示します。';
  else {
-   if(currentK===null||p.floor==null||currentK-100<p.floor)result.mealReason='摂取目標か、専門家と確認した下限が未設定、または変更後に下限を割ります。';
+   if(currentK===null||p.floor==null||currentK-100<estimate.floor)result.mealReason='摂取目標か、専門家と確認した下限が未設定、または変更後に下限を割ります。';
    else result.meal={from:currentK,to:currentK-100};
    const source=target??basePlan, distance=sum(source.days.map(x=>x.km));
    const cap=Math.floor(Math.max(0,...db.logs.filter(x=>x.type==='run'&&x.day>=add(today,-30)&&x.day<today).map(x=>x.km))*100+1e-8);
@@ -72,19 +98,33 @@ function log(){const e=db.logs.find(l=>l.id===editId)??{}, l=db.logs.filter(x=>x
 const newPlan=()=>({kcal:null,note:'',days:weekdays.map(()=>({rest:false,km:0,strength:''}))});
 function plan(){const p=db.plans[planWeek]??newPlan();return `<section class="card"><h2>週間プラン</h2>${field('planDate','週を選ぶ（日付を選ぶと月曜始まりの週を表示）',planWeek,'id="planDate" type="date"')}<p class="meta">${range(planWeek)} ／ ランの計画 ${f(sum(p.days.map(x=>x.km)))} km${p.adjusted?' ／ 調整案を適用済み':''}</p><form id="plan"><div class="grid">${nf('kcal','１日の摂取目安（kcal）',p.kcal,1000,6000)}<label>食事方針・メモ<textarea name="note" maxlength="500">${esc(p.note)}</textarea></label></div>${p.days.map((x,i)=>`<div class="row"><strong>${weekdays[i]}曜</strong> <span class="meta">${add(planWeek,i).slice(5)}</span><label><input type="checkbox" name="rest${i}" ${x.rest?'checked':''}>休養日</label><div class="grid compact">${nf('km'+i,'ラン（km）',x.km,0,100,'.01')}${field('s'+i,'筋トレメニュー',x.strength,'maxlength="120"')}</div></div>`).join('')}<div class="actions"><button>週間プランを保存</button></div></form></section>`}
 function settings(){const p=db.profile;return `<section class="card"><h2>プロフィールと起動画面</h2><form id="profile"><div class="grid compact">${nf('height','身長（cm）',p.height,80,250,'.1')}${nf('current','開始時の体重（kg）',p.current,20,400,'.01')}${nf('goal','目標体重（kg）',p.goal,20,400,'.01')}${nf('weeks','目標期間（週）',p.weeks,1,520)}${nf('pace','目標ペース（kg／週）',p.pace,.05,1,'.01')}${nf('floor','専門家と確認した摂取下限（kcal／日）',p.floor,1000,5000)}</div><p class="hint">目標ペースは手入力です。体重差からカロリーを逆算しません。下限を未入力にすると、摂取目標を下げる提案は行いません。</p><label><input name="eligible" type="checkbox" ${p.eligible?'checked':''}>成人で、妊娠・授乳中ではなく、減量の制限を受けていない</label><label>起動時の画面<select name="start">${opt('review','見直し',p.start)}${opt('log','記録',p.start)}${opt('plan','週間プラン',p.start)}${opt('settings','設定・復元',p.start)}</select></label><p class="actions"><button>設定を保存</button></p></form></section><section class="card"><h2>バックアップと復元</h2><p>記録はこのブラウザにだけ保存します。機種変更やブラウザのデータ削除に備え、定期的に書き出してください。</p><p class="hint">体重などを含むバックアップは暗号化されません。共有フォルダに置かないでください。以前のエージェントベース版の記録は自動で移りません。</p><div class="actions"><button id="export">バックアップを書き出す</button><button class="alt" id="pick">バックアップを選ぶ</button></div><input hidden type="file" id="backup" accept="application/json,.json"><div id="restore"></div></section><section class="card"><h3>ホーム画面への追加</h3><p class="hint">スマホのブラウザでこのページを開き、メニューから「ホーム画面に追加」または「ショートカットを作成」を選びます。</p><div class="actions"><button id="install" class="alt" ${installEvent?'':'hidden'}>ホーム画面に追加</button><a href="./#review">「見直し」専用の起動ページ</a></div></section>`}
+function modeOptions(type,value){return modes[type].map(k=>opt(k,`${activity[k][0]}（${activity[k][1]} METs）`,value)).join('')}
+document.addEventListener('input',e=>{if(!e.target.closest('#entry'))return;const out=$('#entryBurn');if(!out)return;const v=new FormData($('#entry')), min=num(v.get('min')), input=num(v.get('burn')), k=valid(input,0,10000)?input:valid(min,1,720)?burnFor(activity[v.get('mode')]?.[1],weightFor(logDay),min):null;out.textContent=k==null?'':`活動消費の目安：${round(k)} kcal`});
+function logPlus(){const w=walking(logDay), wt=weightFor(logDay), ex=db.logs.filter(l=>l.day===logDay&&l.type!=='meal'), burns=ex.map(exerciseBurn).filter(x=>x!=null), current=db.logs.find(l=>l.id===editId)??{};
+ let raw=log().replace(/／ 運動の参考消費 [^<]*/,`／ 別記録の運動 ${burns.length?round(sum(burns))+' kcal':'—'}`).replace(opt('strength','筋トレ',logType),opt('strength','筋トレ',logType)+opt('other','その他の運動',logType));
+ if(logType!=='meal')raw=raw.replace('消費カロリー（任意・参考値）','計測した活動カロリー（上書き・任意）').replace('</select></label>','</select></label>'+`<label>運動メニュー<select name="mode">${modeOptions(logType,current.mode)}</select></label>`).replace('<form id="entry">','<form id="entry"><p class="hint">空欄なら、運動メニューと時間から自動計算します。同じ運動を二重に入力しないでください。</p><output id="entryBurn" class="hint"></output>');
+ const walk=`<section class="card"><h2>歩行の歩数</h2><form id="walk"><div class="grid">${nf('steps','歩いた歩数（歩）',w?.steps,0,100000,1,'required')}${nf('min','歩いた時間（分・任意）',w?.min,1,1440)}<label>歩く速さ<select name="mode">${modeOptions('walk',w?.mode??'walkMed')}</select></label></div><p class="hint">ランニングや別記録の運動の歩数を除いて入力。時間が不明なら 100 歩／分と仮定します。日常の総歩数による推定は誤差が大きくなります。</p>${w?`<p class="formula">${w.steps.toLocaleString('ja-JP')} 歩、${f(w.minUsed,1)} 分 → ${w.burn==null?'体重入力後に推定':round(w.burn)+' kcal（安静時分を除く概算）'}</p>`:''}<div class="actions"><button>歩数を保存</button>${w?'<button id="delWalk" type="button" class="danger">歩数を削除</button>':''}</div></form></section>`;
+ return raw.replace('</section><section class="card">','</section>'+walk+'<section class="card">')+`<section class="card"><details><summary>消費カロリーの計算式と内訳</summary><p class="formula">活動消費 ≈（METs − 1）× 3.5 × 体重（kg）× 時間（分）÷ 200</p><p class="hint">計算用体重：${wt==null?'未設定':wt+' kg'}。記録日以前の最新体重を使用し、なければ設定の体重を使用。運動の計測値があればその値を優先。歩行と別記録の運動は足し合わせません。</p>${ex.map(l=>{const k=exerciseBurn(l), mode=l.mode??(l.type==='run'?'jog':'weights');return `<div class="row">${esc(l.name)}：${k==null?'未算出':round(k)+' kcal'}（${l.burn!=null?'入力値':`${activity[mode][1]} METs × ${l.min}分を使用`}）</div>`}).join('')}<p class="small">2024年版の活動強度表： <a href="https://pacompendium.com/walking/" target="_blank" rel="noreferrer">歩行</a> ／ <a href="https://pacompendium.com/running/" target="_blank" rel="noreferrer">ラン</a> ／ <a href="https://pacompendium.com/conditioning-exercise/" target="_blank" rel="noreferrer">筋トレなど</a></p></details></section>`;
+}
+function settingsPlus(){const p=db.profile;return settings().replace('<p class="hint">目標ペースは手入力です。体重差からカロリーを逆算しません。下限を未入力にすると、摂取目標を下げる提案は行いません。</p>',`<div class="grid compact">${field('since','減量開始日',p.since??date(),'type="date"')}${nf('age','年齢（19〜78歳）',p.age,19,78)}<label>推定式の計算区分<select name="sex">${opt('','未選択',p.sex??'')}${opt('f','女性式',p.sex)}${opt('m','男性式',p.sex)}</select></label><label>普段の活動量<select name="level">${opt('','未選択',p.level??'')}${Object.entries(levels).map(([k,[label,factor]])=>opt(k,`${label}（${factor}）`,p.level)).join('')}</select></label></div><p class="hint">開始日を設定すると、残り日数と最近の体重から目標ペースを再計算します。手入力の目標ペースは開始日が未設定のときだけ使います。下限未入力では週次の食事減量案を出しません。</p>`)+kcalCard()}
+function planPlus(){const p=db.plans[planWeek]??newPlan(), c=calories();let i=0;return plan().replace('<form id="plan">',`<form id="plan">${c.goal!=null&&planWeek>=week(date())?`<p class="hint">プロフィールからの摂取目安：${c.goal} kcal／日。使う場合はボタンを押し、プランを保存してください。</p><button type="button" class="alt" id="fillKcal">摂取目安を入力する</button>`:''}`).replaceAll('<div class="grid compact">',()=>{const k=i++;return '<div class="grid compact">'+nf('walk'+k,'歩行の予定（分）',p.days[k].walk,0,360)})}
 let installEvent=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;const b=$('#install');if(b)b.hidden=false});
 window.addEventListener('hashchange',()=>{if(location.hash==='#review'){tab='review';render();proposals();scrollTo(0,0)}});
-document.addEventListener('submit',e=>{const form=e.target;if(!['weight','entry','plan','profile'].includes(form.id))return;e.preventDefault();const v=new FormData(form), s=k=>String(v.get(k)??'').trim(), n=k=>num(s(k)), d=clone();
+document.addEventListener('submit',e=>{const form=e.target;if(!['weight','walk','entry','plan','profile'].includes(form.id))return;e.preventDefault();const v=new FormData(form), s=k=>String(v.get(k)??'').trim(), n=k=>num(s(k)), d=clone();
  if(form.id==='weight')d.weights[logDay]=n('kg');
- if(form.id==='entry'){const l={id:editId||crypto.randomUUID(),day:logDay,type:logType,name:s('name')};if(logType==='meal'){l.amount=s('amount');l.kcal=n('kcal')}else{l.min=n('min');l.burn=n('burn');if(logType==='run')l.km=n('km');else l.detail=s('detail')}d.logs=d.logs.filter(x=>x.id!==l.id);d.logs.push(l);editId=''}
- if(form.id==='plan'){const old=d.plans[planWeek];d.plans[planWeek]={kcal:n('kcal'),note:s('note'),days:weekdays.map((_,i)=>({rest:v.has('rest'+i),km:v.has('rest'+i)?0:(n('km'+i)??0),strength:s('s'+i)})),adjusted:old?.adjusted}}
- if(form.id==='profile')d.profile={height:n('height'),current:n('current'),goal:n('goal'),weeks:n('weeks'),pace:n('pace'),floor:n('floor'),eligible:v.has('eligible'),start:s('start')};
+ if(form.id==='walk'){d.walks??={};d.walks[logDay]={steps:n('steps'),min:n('steps')?n('min'):null,mode:s('mode')}}
+ if(form.id==='entry'){const l={id:editId||crypto.randomUUID(),day:logDay,type:logType,name:s('name')};if(logType==='meal'){l.amount=s('amount');l.kcal=n('kcal')}else{l.min=n('min');l.burn=n('burn');l.mode=s('mode');if(logType==='run')l.km=n('km');else l.detail=s('detail')}d.logs=d.logs.filter(x=>x.id!==l.id);d.logs.push(l);editId=''}
+ if(form.id==='plan'){const old=d.plans[planWeek];d.plans[planWeek]={kcal:n('kcal'),note:s('note'),days:weekdays.map((_,i)=>({rest:v.has('rest'+i),km:v.has('rest'+i)?0:(n('km'+i)??0),walk:v.has('rest'+i)?0:(n('walk'+i)??0),strength:s('s'+i)})),adjusted:old?.adjusted}}
+ if(form.id==='profile')d.profile={height:n('height'),current:n('current'),goal:n('goal'),weeks:n('weeks'),pace:n('pace'),floor:n('floor'),eligible:v.has('eligible'),start:s('start'),since:s('since')||null,age:n('age'),sex:s('sex')||null,level:s('level')||null};
  if(save(d,'端末に保存しました。')&&tab==='review')proposals();
 });
 document.addEventListener('change',async e=>{const x=e.target;if(x.id==='logDay'&&isDate(x.value)){logDay=x.value;editId='';render()}if(x.id==='planDate'&&isDate(x.value)){planWeek=week(x.value);render()}if(x.id==='type'){logType=x.value;render()}if(['followed','well'].includes(x.id))proposals();if(x.id==='backup'&&x.files[0]){pending=null;$('#restore').textContent='';try{if(x.files[0].size>12_000_000)throw Error();const o=JSON.parse(await x.files[0].text());if(!validate(o))throw Error();pending=o;$('#restore').innerHTML=`<p class="alert">体重 ${Object.keys(o.weights).length}件、食事・運動 ${o.logs.length}件、週間プラン ${Object.keys(o.plans).length}週。復元すると、この端末の現在の記録・設定が置き換わります。</p><button class="danger" id="doRestore">置き換えて復元</button>`}catch{tell('対応するバックアップを読み込めませんでした。現在の記録は変更していません。',true)}}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const {dataset:t,id}=b;
  if(t.tab){tab=t.tab;editId='';pending=null;$('#notice').textContent='';render();if(tab==='review')proposals();scrollTo(0,0)}
+ if(t.openplan){planWeek=t.openplan;tab='plan';render();scrollTo(0,0)}
+ if(id==='fillKcal'){const k=calories().goal;if(k!=null)$('#plan [name="kcal"]').value=k}
+ if(id==='delWalk'&&confirm('この日の歩数を削除しますか？')){const d=clone();delete d.walks[logDay];save(d,'歩数を削除しました。')}
  if(t.edit){const l=db.logs.find(x=>x.id===t.edit);if(l){editId=l.id;logType=l.type;render();$('#entry').scrollIntoView({block:'center'})}}
  if(id==='cancelEdit'){editId='';render()}
  if(t.del&&confirm('この記録を削除しますか？')){const d=clone();d.logs=d.logs.filter(x=>x.id!==t.del);editId='';save(d,'記録を削除しました。')}

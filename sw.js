@@ -1,5 +1,5 @@
 'use strict';
-const cacheName='genryo-static-v1';
+const cacheName='genryo-static-v2';
 const shell=['./','./index.html','./app.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(shell))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('genryo-static-')&&k!==cacheName).map(k=>caches.delete(k))))));
